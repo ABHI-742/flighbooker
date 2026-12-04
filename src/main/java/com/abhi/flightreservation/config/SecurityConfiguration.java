@@ -1,5 +1,6 @@
 package com.abhi.flightreservation.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,7 @@ import com.abhi.flightreservation.services.UserDetailsServiceImp;
  * <li>Home, registration, login and static files are public.</li>
  * <li>Searching and booking flights need a signed-in user.</li>
  * <li>The check-in REST API ({@code /reservations/**}) needs the {@code ADMIN} role and uses HTTP Basic.</li>
+ * <li>Health checks are public. Prometheus metrics are public only on the management port.</li>
  * </ul>
  */
 @Configuration
@@ -40,6 +42,9 @@ public class SecurityConfiguration {
 
 	private static final RequestMatcher CHECK_IN_API = new OrRequestMatcher(
 			new AntPathRequestMatcher("/reservations"), new AntPathRequestMatcher("/reservations/**"));
+
+	@Value("${management.server.port:-1}")
+	private int managementPort;
 
 	@Bean
 	public BCryptPasswordEncoder bCryptPasswordEncoder() {
@@ -58,7 +63,12 @@ public class SecurityConfiguration {
 				.requestMatchers("/", "/index", "/showReg", "/registerUser", "/showLogin", "/login", "/css/**", "/error")
 				.permitAll()
 				// Load balancers and orchestrators probe health without credentials; it reveals only UP or DOWN.
-				.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+				.requestMatchers("/actuator/health", "/actuator/health/**", "/livez", "/readyz").permitAll()
+				// Metrics are public only on the management port, which is not published outside the
+				// container network; on the app port they need an admin.
+				.requestMatchers(request -> request.getLocalPort() == managementPort
+						&& request.getRequestURI().equals("/actuator/prometheus")).permitAll()
+				.requestMatchers("/actuator/prometheus").hasAuthority(CHECK_IN_ROLE)
 				.requestMatchers(CHECK_IN_API).hasAuthority(CHECK_IN_ROLE)
 				.anyRequest().authenticated())
 			.securityContext(context -> context.securityContextRepository(securityContextRepository()))

@@ -19,11 +19,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.abhi.flightreservation.entities.Flight;
+import com.abhi.flightreservation.entities.ItineraryOutbox;
+import com.abhi.flightreservation.repos.ItineraryOutboxRepository;
+import com.abhi.flightreservation.services.ItineraryOutboxWorker;
+import com.abhi.flightreservation.util.EmailUtil;
 import com.abhi.flightreservation.entities.Role;
 import com.abhi.flightreservation.entities.User;
 import com.abhi.flightreservation.repos.FlightRepository;
@@ -34,6 +39,8 @@ import com.abhi.flightreservation.repos.UserRepository;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+// Spring Boot turns metrics export off in tests by default; this turns it back on.
+@org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability
 class SecurityAndBookingTests {
 
 	private static final String PASSWORD = "correct-horse";
@@ -48,11 +55,15 @@ class SecurityAndBookingTests {
 	@Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 	@Autowired com.abhi.flightreservation.services.ReservationService reservationService;
 	@Autowired org.flywaydb.core.Flyway flyway;
+	@Autowired ItineraryOutboxRepository outbox;
+	@Autowired ItineraryOutboxWorker outboxWorker;
+	@MockBean EmailUtil emailUtil;
 
 	private Flight flight;
 
 	@BeforeEach
 	void setUp() {
+		outbox.deleteAll();
 		reservations.deleteAll();
 		passengers.deleteAll();
 		users.deleteAll();
@@ -270,10 +281,99 @@ class SecurityAndBookingTests {
 			.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.status").value("UP"))
 			.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.components").doesNotExist());
 		mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+		// The same probes on the app port, for load balancers that can't reach the management port.
+		mvc.perform(get("/livez")).andExpect(status().isOk());
+		mvc.perform(get("/readyz")).andExpect(status().isOk());
 	}
 
 	@Test
 	void schemaIsBuiltByTheFlywayMigrations() {
-		assertThat(flyway.info().applied()).hasSize(1);
+		assertThat(flyway.info().applied()).hasSize(2);
+	}
+
+	@Test
+	void eachBookingQueuesExactlyOneItineraryEmail() throws Exception {
+		MockHttpSession session = login("traveller@example.com");
+		book(session, "queued-token");
+		book(session, "queued-token");
+		jdbc.update("update flight set total_seats = seats_booked where id = ?", flight.getId());
+		book(session, "refused-token");
+
+		assertThat(outbox.findAll()).singleElement().satisfies(row -> {
+			assertThat(row.getStatus()).isEqualTo(ItineraryOutbox.PENDING);
+			assertThat(row.getReservationId()).isEqualTo(reservations.findAll().get(0).getId());
+		});
+		// Booking only queues the email; nothing is sent on the request thread.
+		org.mockito.Mockito.verifyNoInteractions(emailUtil);
+	}
+
+	@Test
+	void outboxWorkerSendsTheItineraryAndMarksItSent() throws Exception {
+		book(login("traveller@example.com"), "send-token");
+
+		assertThat(outboxWorker.dispatchDue()).isEqualTo(1);
+
+		org.mockito.Mockito.verify(emailUtil).sendItinerary(org.mockito.ArgumentMatchers.eq("ada@example.com"),
+				org.mockito.ArgumentMatchers.endsWith(".pdf"));
+		ItineraryOutbox row = outbox.findAll().get(0);
+		assertThat(row.getStatus()).isEqualTo(ItineraryOutbox.SENT);
+		assertThat(row.getSentAt()).isNotNull();
+		assertThat(outboxWorker.dispatchDue()).isZero();
+	}
+
+	@Test
+	void failedEmailsAreRetriedWithBackoffThenGivenUp() throws Exception {
+		org.mockito.Mockito.doThrow(new org.springframework.mail.MailSendException("SMTP down"))
+			.when(emailUtil).sendItinerary(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+		book(login("traveller@example.com"), "retry-token");
+
+		assertThat(outboxWorker.dispatchDue()).isZero();
+		ItineraryOutbox row = outbox.findAll().get(0);
+		assertThat(row.getStatus()).isEqualTo(ItineraryOutbox.PENDING);
+		assertThat(row.getAttempts()).isEqualTo(1);
+		assertThat(row.getLastError()).contains("SMTP down");
+		assertThat(row.getNextAttemptAt()).isAfter(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusSeconds(20));
+
+		// Not due yet, so the next poll leaves it alone.
+		outboxWorker.dispatchDue();
+		assertThat(outbox.findAll().get(0).getAttempts()).isEqualTo(1);
+
+		// Make it due twice more; the test configuration allows three attempts.
+		for (int i = 0; i < 2; i++) {
+			jdbc.update("update itinerary_outbox set next_attempt_at = ?", java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(1));
+			outboxWorker.dispatchDue();
+		}
+		row = outbox.findAll().get(0);
+		assertThat(row.getStatus()).isEqualTo(ItineraryOutbox.FAILED);
+		assertThat(row.getAttempts()).isEqualTo(3);
+		org.mockito.Mockito.verify(emailUtil, org.mockito.Mockito.times(3))
+			.sendItinerary(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+	}
+
+	@Test
+	void everyResponseCarriesARequestId() throws Exception {
+		mvc.perform(get("/showLogin").header("X-Request-Id", "lb-1234"))
+			.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("X-Request-Id", "lb-1234"));
+		// An unsafe ID (it could forge log lines) is replaced with a fresh one.
+		mvc.perform(get("/showLogin").header("X-Request-Id", "bad\nid"))
+			.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+				.string("X-Request-Id", org.hamcrest.Matchers.matchesPattern("[0-9a-f-]{36}")));
+	}
+
+	@Test
+	void metricsCountBookingsAndAreNotPublicOnTheAppPort() throws Exception {
+		MockHttpSession session = login("traveller@example.com");
+		book(session, "metric-token");
+		book(session, "metric-token");
+
+		mvc.perform(get("/actuator/prometheus")).andExpect(status().is3xxRedirection());
+		mvc.perform(get("/actuator/prometheus").with(httpBasic("agent@example.com", PASSWORD)))
+			.andExpect(status().isOk())
+			.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+				.string(org.hamcrest.Matchers.allOf(
+						org.hamcrest.Matchers.containsString("flight_bookings_total{application=\"flightreservation\",outcome=\"booked\"}"),
+						org.hamcrest.Matchers.containsString("flight_bookings_total{application=\"flightreservation\",outcome=\"repeat\"}"),
+						org.hamcrest.Matchers.containsString("itinerary_outbox_pending"),
+						org.hamcrest.Matchers.containsString("http_server_requests_seconds_bucket"))));
 	}
 }

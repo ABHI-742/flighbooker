@@ -1,0 +1,64 @@
+{
+  "uid": "flightreservation",
+  "title": "Flight Reservation",
+  "schemaVersion": 39,
+  "time": { "from": "now-30m", "to": "now" },
+  "refresh": "10s",
+  "panels": [
+    {
+      "type": "timeseries", "title": "Requests per second by endpoint",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "{{method}} {{uri}}",
+        "expr": "sum by (method, uri) (rate(http_server_requests_seconds_count{application=\"flightreservation\"}[1m]))" }]
+    },
+    {
+      "type": "timeseries", "title": "p95 latency by endpoint", "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "{{method}} {{uri}}",
+        "expr": "histogram_quantile(0.95, sum by (le, method, uri) (rate(http_server_requests_seconds_bucket{application=\"flightreservation\"}[5m])))" }]
+    },
+    {
+      "type": "timeseries", "title": "Bookings by outcome (per 5 min)",
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "{{outcome}}",
+        "expr": "sum by (outcome) (increase(flight_bookings_total{application=\"flightreservation\"}[5m]))" }]
+    },
+    {
+      "type": "stat", "title": "Itinerary emails waiting",
+      "gridPos": { "x": 8, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "itinerary_outbox_pending{application=\"flightreservation\"}" }]
+    },
+    {
+      "type": "timeseries", "title": "Itinerary emails by outcome (per 5 min)",
+      "gridPos": { "x": 16, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "{{outcome}}",
+        "expr": "sum by (outcome) (increase(itinerary_emails_total{application=\"flightreservation\"}[5m]))" }]
+    },
+    {
+      "type": "timeseries", "title": "Server errors (5xx) per second",
+      "gridPos": { "x": 0, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "5xx",
+        "expr": "sum(rate(http_server_requests_seconds_count{application=\"flightreservation\",outcome=\"SERVER_ERROR\"}[5m]))" }]
+    },
+    {
+      "type": "timeseries", "title": "JVM heap used", "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "gridPos": { "x": 8, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "heap",
+        "expr": "sum(jvm_memory_used_bytes{application=\"flightreservation\",area=\"heap\"})" }]
+    },
+    {
+      "type": "timeseries", "title": "Database connections in use",
+      "gridPos": { "x": 16, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "active",
+        "expr": "sum(hikaricp_connections_active{application=\"flightreservation\"})" }]
+    }
+  ]
+}

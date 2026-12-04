@@ -13,5 +13,6 @@ RUN useradd --system --home /app app && mkdir -p /data/itineraries && chown app 
 COPY --from=build /src/target/*.jar app.jar
 USER app
 ENV ITINERARY_DIR=/data/itineraries
-EXPOSE 8081
+# 8081: the app. 9081: health checks and metrics, for the container network only.
+EXPOSE 8081 9081
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

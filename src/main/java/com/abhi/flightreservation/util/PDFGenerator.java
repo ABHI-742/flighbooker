@@ -37,7 +37,8 @@ public class PDFGenerator {
 			document.close();
 
 		} catch (java.io.IOException | DocumentException e) {
-			LOGGER.error("Exception in generateItinerary " +e);
+			// Thrown, not logged and ignored, so the outbox worker retries instead of emailing a missing file.
+			throw new IllegalStateException("Could not generate the itinerary " + filePath, e);
 		}
 
 	}

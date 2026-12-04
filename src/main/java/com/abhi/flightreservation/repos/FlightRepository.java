@@ -12,7 +12,8 @@ import com.abhi.flightreservation.entities.Flight;
 
 public interface FlightRepository extends JpaRepository<Flight, Long> {
 
-	@Query(value="select * from Flight where Arrival_City=:arrivalCity and Departure_City=:departureCity and DATE_OF_DEPARTURE=:dateOfDepature",nativeQuery=true)
+	// Lower-case table name: MySQL on Linux treats table names as case-sensitive, and Flyway creates "flight".
+	@Query(value="select * from flight where arrival_city=:arrivalCity and departure_city=:departureCity and date_of_departure=:dateOfDepature",nativeQuery=true)
 	List<Flight> findFlights(@Param("departureCity")String from, @Param("arrivalCity")String to, @Param("dateOfDepature")Date departureDate);
 
 	/**

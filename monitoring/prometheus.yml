@@ -1,0 +1,9 @@
+# Scrapes the app's management port, which is reachable only inside the Compose network.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: flightreservation
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["app:9081"]
