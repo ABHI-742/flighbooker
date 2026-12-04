@@ -28,10 +28,11 @@ public class ReservationController {
 	@RequestMapping("/showCompleteReservation")
 	public String showCompleteReservation(@RequestParam("flightId") Long flightId, ModelMap modelMap) {
 		LOGGER.info("showCompleteReservation() invoked with the Flight Id: " + flightId);
-		Flight flight = flightRepository.findById(flightId).get();
+		Flight flight = flightRepository.findById(flightId)
+			.orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Flight not found"));
 		modelMap.addAttribute("flight", flight);
 		LOGGER.info("Flight is:" + flight);
-		return "/completeReservation";
+		return "completeReservation";
 
 	}
 
@@ -41,7 +42,7 @@ public class ReservationController {
 
 		Reservation reservation = reservationService.bookFlight(request);
 		modelMap.addAttribute("msg", "Reservation created successfully and the id is " + reservation.getId());
-		return "/reservationConfirmation";
+		return "reservationConfirmation";
 
 	}
 }

@@ -30,7 +30,7 @@ public class FlightController
 	    List<Flight> flights=flightRepository.findFlights(from,to,departureDate);	
 		modelMap.addAttribute("flights",flights);
 		LOGGER.info("Flights Found are:"+flights.toString());
-        return "/displayFlights";
+        return "displayFlights";
 	}
 	
 	

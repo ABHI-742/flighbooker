@@ -50,8 +50,7 @@ public class User extends AbstractEntity {
 
 	@Override
 	public String toString() {
-		return "User [firstName=" + firstName + ", lastName=" + lastName + ", email=" + email + ", password=" + password
-				+ "]";
+		return "User [firstName=" + firstName + ", lastName=" + lastName + ", email=" + email + "]";
 	}
 
 	public void setPassword(String password) {

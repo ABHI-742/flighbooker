@@ -1,67 +1,93 @@
 package com.abhi.flightreservation.config;
 
-import java.awt.PageAttributes.MediaType;
-
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.AnyRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import com.abhi.flightreservation.services.UserDetailsServiceImp;
 
+/**
+ * Access rules:
+ * <ul>
+ * <li>Home, registration, login and static files are public.</li>
+ * <li>Searching and booking flights need a signed-in user.</li>
+ * <li>The check-in REST API ({@code /reservations/**}) needs the {@code ADMIN} role and uses HTTP Basic.</li>
+ * </ul>
+ */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfiguration {
-	
 
-    @Bean
-    public PasswordEncoder bCryptPasswordEncoder() {
-        return new BCryptPasswordEncoder();
-    }
+	public static final String CHECK_IN_ROLE = "ADMIN";
 
-    @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http
-            .authorizeHttpRequests(authorizeRequests -> 
-                authorizeRequests
-                    .requestMatchers("/showReg", "/", "/index", "/registerUser", "/login", "/showLogin", "/login/*", "/findFlights", "/reservations/*", "/showCompleteReservation", "/completeReservation", "/css/**").permitAll()
-//                    .requestMatchers("/admin/showAddFlight").hasAnyAuthority("ADMIN")
-                    .anyRequest().authenticated()
-            )
-            .csrf(csrf -> csrf.disable());
+	private static final RequestMatcher CHECK_IN_API = new OrRequestMatcher(
+			new AntPathRequestMatcher("/reservations"), new AntPathRequestMatcher("/reservations/**"));
 
-        return http.build();
-    }
+	@Bean
+	public BCryptPasswordEncoder bCryptPasswordEncoder() {
+		return new BCryptPasswordEncoder();
+	}
 
+	@Bean
+	public SecurityContextRepository securityContextRepository() {
+		return new HttpSessionSecurityContextRepository();
+	}
 
-    @Bean
-    public AuthenticationManager authenticationManager(AuthenticationConfiguration authenticationConfiguration) throws Exception {
-        return authenticationConfiguration.getAuthenticationManager();
-    }
+	@Bean
+	public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+		http
+			.authorizeHttpRequests(requests -> requests
+				.requestMatchers("/", "/index", "/showReg", "/registerUser", "/showLogin", "/login", "/css/**", "/error")
+				.permitAll()
+				.requestMatchers(CHECK_IN_API).hasAuthority(CHECK_IN_ROLE)
+				.anyRequest().authenticated())
+			.securityContext(context -> context.securityContextRepository(securityContextRepository()))
+			.httpBasic(Customizer.withDefaults())
+			.exceptionHandling(errors -> errors
+				.defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), CHECK_IN_API)
+				.defaultAuthenticationEntryPointFor(new LoginUrlAuthenticationEntryPoint("/showLogin"),
+						AnyRequestMatcher.INSTANCE))
+			// Browser forms carry a CSRF token (Thymeleaf adds it to th:action forms); the stateless
+			// check-in API authenticates every request with HTTP Basic instead of a session cookie.
+			.csrf(csrf -> csrf.ignoringRequestMatchers(CHECK_IN_API));
 
-    @Bean
-    public UserDetailsService userDetailsService() {
-        return new UserDetailsServiceImp();
-    }
+		return http.build();
+	}
 
-    @Bean
-    public AuthenticationProvider authenticationProvider() {
-        DaoAuthenticationProvider authenticationProvider = new DaoAuthenticationProvider();
-        authenticationProvider.setUserDetailsService(userDetailsService());
-        authenticationProvider.setPasswordEncoder(bCryptPasswordEncoder());
-        return authenticationProvider;
-    }   
+	@Bean
+	public AuthenticationManager authenticationManager(AuthenticationConfiguration authenticationConfiguration)
+			throws Exception {
+		return authenticationConfiguration.getAuthenticationManager();
+	}
 
+	@Bean
+	public UserDetailsService userDetailsService() {
+		return new UserDetailsServiceImp();
+	}
 
-
-
+	@Bean
+	public AuthenticationProvider authenticationProvider() {
+		DaoAuthenticationProvider authenticationProvider = new DaoAuthenticationProvider();
+		authenticationProvider.setUserDetailsService(userDetailsService());
+		authenticationProvider.setPasswordEncoder(bCryptPasswordEncoder());
+		return authenticationProvider;
+	}
 }

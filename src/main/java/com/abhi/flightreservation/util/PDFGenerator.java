@@ -27,6 +27,7 @@ public class PDFGenerator {
 		Document document = new Document();
 
 		try {
+			java.nio.file.Files.createDirectories(java.nio.file.Paths.get(filePath).toAbsolutePath().getParent());
 			PdfWriter.getInstance(document, new FileOutputStream(filePath));
 
 			document.open();
@@ -35,7 +36,7 @@ public class PDFGenerator {
 
 			document.close();
 
-		} catch (FileNotFoundException | DocumentException e) {
+		} catch (java.io.IOException | DocumentException e) {
 			LOGGER.error("Exception in generateItinerary " +e);
 		}
 

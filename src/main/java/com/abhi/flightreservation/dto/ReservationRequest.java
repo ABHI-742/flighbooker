@@ -1,5 +1,8 @@
 package com.abhi.flightreservation.dto;
 
+/**
+ * Form data for booking a seat. No payment is taken, so the form collects no card details.
+ */
 public class ReservationRequest {
 
 	private Long flightId;
@@ -7,11 +10,6 @@ public class ReservationRequest {
 	private String passengerLastName;
 	private String passengerEmail;
 	private String passengerPhone;
-	private String nameOnTheCard;
-	private String cardNumber;
-
-	private String expirationDate;
-	private String securityCode;
 
 	public Long getFlightId() {
 		return flightId;
@@ -53,44 +51,9 @@ public class ReservationRequest {
 		this.passengerPhone = passengerPhone;
 	}
 
-	public String getNameOnTheCard() {
-		return nameOnTheCard;
-	}
-
-	public void setNameOnTheCard(String nameOnTheCard) {
-		this.nameOnTheCard = nameOnTheCard;
-	}
-
-	public String getCardNumber() {
-		return cardNumber;
-	}
-
-	public void setCardNumber(String cardNumber) {
-		this.cardNumber = cardNumber;
-	}
-
-	public String getExpirationDate() {
-		return expirationDate;
-	}
-
-	public void setExpirationDate(String expirationDate) {
-		this.expirationDate = expirationDate;
-	}
-
-	public String getSecurityCode() {
-		return securityCode;
-	}
-
-	public void setSecurityCode(String securityCode) {
-		this.securityCode = securityCode;
-	}
-
+	/** Only the flight is logged; passenger contact details stay out of the logs. */
 	@Override
 	public String toString() {
-		return "ReservationRequest [flightId=" + flightId + ", passengerFirstName=" + passengerFirstName
-				+ ", passengerLastName=" + passengerLastName + ", passengerEmail=" + passengerEmail
-				+ ", passengerPhone=" + passengerPhone + ", nameOnTheCard=" + nameOnTheCard + ", cardNumber="
-				+ cardNumber + ", expirationDate=" + expirationDate + ", securityCode=" + securityCode + "]";
+		return "ReservationRequest [flightId=" + flightId + "]";
 	}
-
 }

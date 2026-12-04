@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Component;
@@ -38,8 +39,9 @@ public class EmailUtil {
 			messageHelper.setText(EMAIL_BODY);
 			messageHelper.addAttachment("Itinearary", new File(filePath));
 			sender.send(message);
-		} catch (MessagingException e) {
-			LOGGER.error("Exception inside sendItinerary" + e);
+		} catch (MessagingException | MailException e) {
+			// The booking is already saved; a mail outage should not undo it.
+			LOGGER.error("Could not email the itinerary: " + e.getMessage());
 		}
 	}
 }

@@ -71,7 +71,7 @@ public class ReservationServiceImpl implements ReservationService {
 		
 		Reservation savedReservation = reservationRepository.save(reservation);
 		
-		String filePath = ITINERARY_DIR + savedReservation.getId() + ".pdf";
+		String filePath = java.nio.file.Paths.get(ITINERARY_DIR, savedReservation.getId() + ".pdf").toString();
 		LOGGER.info("Generating  the itinerary"+filePath);
 		pdfGenerator.generateItinerary(savedReservation, filePath);
 		LOGGER.info("Emailing the Itinerary");
