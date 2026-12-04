@@ -10,8 +10,10 @@
 	Airline: <span th:text="${flight.operatingAirlines}"></span><br/>
 	Departure City: <span th:text="${flight.departureCity}"></span><br/>
 	Arrival City: <span th:text="${flight.arrivalCity}"></span><br/>
+	Seats left: <span th:text="${flight.seatsLeft}"></span><br/>
 
-	<form th:action="@{/completeReservation}" method="post">
+	<p th:if="${flight.seatsLeft == 0}">This flight is full.</p>
+	<form th:unless="${flight.seatsLeft == 0}" th:action="@{/completeReservation}" method="post">
 		<pre>
 <h2>Passenger Details:</h2>
 First Name: <input type="text" name="passengerFirstName" required />
@@ -21,6 +23,7 @@ Phone:      <input type="tel" name="passengerPhone" />
 
 <p>No payment is taken: this is a demo booking system.</p>
 <input type="hidden" name="flightId" th:value="${flight.id}" />
+<input type="hidden" name="bookingToken" th:value="${bookingToken}" />
 <input type="submit" value="confirm" />
 		</pre>
 	</form>

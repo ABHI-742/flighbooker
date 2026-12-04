@@ -7,6 +7,7 @@
 <link rel="stylesheet" type="text/css" th:href="@{css/style.css}">
 </head>
 <body>
-<p th:text="${msg}">
+<p th:text="${msg}"></p>
+<p th:if="${reference}">Booking reference: <span th:text="${reference}"></span></p>
 </body>
 </html>

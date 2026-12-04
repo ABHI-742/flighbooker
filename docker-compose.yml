@@ -1,0 +1,35 @@
+# Starts MySQL and the app. Put DB_PASSWORD in .env first (copy .env.example); MAIL_* are optional.
+# The app starts once MySQL reports healthy, and Flyway creates the schema.
+services:
+  mysql:
+    # 8.0: the newest MySQL line the bundled Flyway version is tested against.
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      MYSQL_DATABASE: reservation
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${DB_PASSWORD}"]
+      interval: 5s
+      retries: 20
+
+  app:
+    build: .
+    ports:
+      - "8081:8081"
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/reservation
+      DB_USERNAME: root
+      DB_PASSWORD: ${DB_PASSWORD}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    volumes:
+      - itineraries:/data/itineraries
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  itineraries:

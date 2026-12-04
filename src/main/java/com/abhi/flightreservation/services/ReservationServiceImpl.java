@@ -1,14 +1,18 @@
 package com.abhi.flightreservation.services;
 
+import java.util.Optional;
+import java.util.UUID;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.server.ResponseStatusException;
 
-import com.abhi.flightreservation.controllers.FlightController;
 import com.abhi.flightreservation.dto.ReservationRequest;
 import com.abhi.flightreservation.entities.Flight;
 import com.abhi.flightreservation.entities.Passenger;
@@ -16,20 +20,23 @@ import com.abhi.flightreservation.entities.Reservation;
 import com.abhi.flightreservation.repos.FlightRepository;
 import com.abhi.flightreservation.repos.PassengerRepository;
 import com.abhi.flightreservation.repos.ReservationRepository;
-import com.abhi.flightreservation.util.EmailUtil;
-import com.abhi.flightreservation.util.PDFGenerator;
 
-
-
+/**
+ * Booking in one transaction:
+ * <ol>
+ * <li>A repeated booking token returns the reservation it already created.</li>
+ * <li>One seat is taken with a conditional UPDATE; if none are left the booking is refused.</li>
+ * <li>The passenger and reservation are saved.</li>
+ * <li>Only after the commit, the itinerary is generated and emailed on a background thread, so a
+ * slow or failing mail server never delays or undoes a booking, and a rolled-back booking never
+ * sends an email.</li>
+ * </ol>
+ */
 @Service
 public class ReservationServiceImpl implements ReservationService {
 
-	
-	@Value("${com.abhi.flightreservation.itinerary.dirpath}")
-	private String ITINERARY_DIR;
+	private static final Logger LOGGER = LoggerFactory.getLogger(ReservationServiceImpl.class);
 
-	
-	
 	@Autowired
 	FlightRepository flightRepository;
 
@@ -38,25 +45,30 @@ public class ReservationServiceImpl implements ReservationService {
 
 	@Autowired
 	ReservationRepository reservationRepository;
-	
-	@Autowired
-	PDFGenerator pdfGenerator;
 
 	@Autowired
-	EmailUtil emailUtil;
-	
-	
-	private static final Logger LOGGER = (Logger) LoggerFactory.getLogger(ReservationServiceImpl.class);
-	
+	ItineraryNotifier itineraryNotifier;
+
 	@Override
 	@Transactional
 	public Reservation bookFlight(ReservationRequest request) {
+		String reference = request.getBookingToken() == null || request.getBookingToken().isBlank()
+				? UUID.randomUUID().toString()
+				: request.getBookingToken();
+
+		Optional<Reservation> existing = reservationRepository.findByBookingReference(reference);
+		if (existing.isPresent()) {
+			LOGGER.info("Repeated booking token; returning reservation {}", existing.get().getId());
+			return existing.get();
+		}
 
 		Long flightId = request.getFlightId();
-		Flight flight = flightRepository.findById(flightId).get();
-	
-		
-		
+		Flight flight = flightRepository.findById(flightId)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Flight not found"));
+		if (flightRepository.reserveSeat(flightId) == 0) {
+			throw new FlightFullException(flightId);
+		}
+
 		Passenger passenger = new Passenger();
 		passenger.setFirstName(request.getPassengerFirstName());
 		passenger.setLastName(request.getPassengerLastName());
@@ -68,17 +80,23 @@ public class ReservationServiceImpl implements ReservationService {
 		reservation.setFlight(flight);
 		reservation.setPassenger(savedPassenger);
 		reservation.setCheckedIn(false);
-		
+		reservation.setBookingReference(reference);
+		// If two identical submits race past the check above, the unique booking reference makes
+		// this insert fail for one of them, which rolls back its seat as well.
 		Reservation savedReservation = reservationRepository.save(reservation);
-		
-		String filePath = java.nio.file.Paths.get(ITINERARY_DIR, savedReservation.getId() + ".pdf").toString();
-		LOGGER.info("Generating  the itinerary"+filePath);
-		pdfGenerator.generateItinerary(savedReservation, filePath);
-		LOGGER.info("Emailing the Itinerary");
-		emailUtil.sendItinerary(passenger.getEmail(), filePath);
-		
-		
+
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCommit() {
+				itineraryNotifier.sendItinerary(savedReservation);
+			}
+		});
 		return savedReservation;
 	}
 
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<Reservation> findByBookingReference(String bookingReference) {
+		return reservationRepository.findByBookingReference(bookingReference);
+	}
 }

@@ -68,10 +68,10 @@ public class PDFGenerator {
 		table.addCell(reservation.getFlight().getFlightNumber());
 
 		table.addCell("Departure Date");
-		table.addCell(reservation.getFlight().getDepartureCity());
+		table.addCell(text(reservation.getFlight().getDateOfDeparture()));
 
 		table.addCell("Departure Time");
-		table.addCell(reservation.getFlight().getEstimatedDepartureTime().toString());
+		table.addCell(text(reservation.getFlight().getEstimatedDepartureTime()));
 
 		cell = new PdfPCell(new Phrase("Passenger Details"));
 		cell.setColspan(2);
@@ -87,8 +87,13 @@ public class PDFGenerator {
 		table.addCell(reservation.getPassenger().getEmail());
 
 		table.addCell("Phone");
-		table.addCell(reservation.getPassenger().getPhone());
+		table.addCell(text(reservation.getPassenger().getPhone()));
 
 		return table;
+	}
+
+	/** Optional fields (phone, departure time) print as blank cells instead of failing the PDF. */
+	private static String text(Object value) {
+		return value == null ? "" : value.toString();
 	}
 }

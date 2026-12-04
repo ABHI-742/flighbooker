@@ -15,6 +15,7 @@
 			<th>Departure City</th>
 			<th>Arrival City</th>
 			<th>Departure Time</th>
+			<th>Seats Left</th>
             <th>Select Option</th>
 		</tr>
 
@@ -24,7 +25,8 @@
 			<td th:text="${flight.departureCity}"></td>
 			<td th:text="${flight.arrivalCity}"></td>
 			<td th:text="${flight.estimatedDepartureTime}"></td>
-			<td><a th:href="@{'showCompleteReservation?flightId='+${flight.id}}">Select</a></td>
+			<td th:text="${flight.seatsLeft}"></td>
+			<td><a th:if="${flight.seatsLeft > 0}" th:href="@{'showCompleteReservation?flightId='+${flight.id}}">Select</a><span th:if="${flight.seatsLeft == 0}">Full</span></td>
 		</tr>
 
 

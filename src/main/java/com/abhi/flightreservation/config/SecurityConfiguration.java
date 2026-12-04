@@ -57,6 +57,8 @@ public class SecurityConfiguration {
 			.authorizeHttpRequests(requests -> requests
 				.requestMatchers("/", "/index", "/showReg", "/registerUser", "/showLogin", "/login", "/css/**", "/error")
 				.permitAll()
+				// Load balancers and orchestrators probe health without credentials; it reveals only UP or DOWN.
+				.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 				.requestMatchers(CHECK_IN_API).hasAuthority(CHECK_IN_ROLE)
 				.anyRequest().authenticated())
 			.securityContext(context -> context.securityContextRepository(securityContextRepository()))

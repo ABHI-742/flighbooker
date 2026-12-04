@@ -6,6 +6,8 @@ package com.abhi.flightreservation.dto;
 public class ReservationRequest {
 
 	private Long flightId;
+	/** One-time token put in the form when it is shown; makes a repeated submit safe. */
+	private String bookingToken;
 	private String passengerFirstName;
 	private String passengerLastName;
 	private String passengerEmail;
@@ -17,6 +19,14 @@ public class ReservationRequest {
 
 	public void setFlightId(Long flightId) {
 		this.flightId = flightId;
+	}
+
+	public String getBookingToken() {
+		return bookingToken;
+	}
+
+	public void setBookingToken(String bookingToken) {
+		this.bookingToken = bookingToken;
 	}
 
 	public String getPassengerFirstName() {
