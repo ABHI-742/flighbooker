@@ -27,17 +27,11 @@
         "expr": "sum by (outcome) (increase(flight_bookings_total{application=\"flightreservation\"}[5m]))" }]
     },
     {
-      "type": "stat", "title": "Itinerary emails waiting",
-      "gridPos": { "x": 8, "y": 8, "w": 8, "h": 8 },
+      "type": "timeseries", "title": "Events written to the outbox for notification-hub (per 5 min)",
+      "gridPos": { "x": 8, "y": 8, "w": 16, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "refId": "A", "expr": "itinerary_outbox_pending{application=\"flightreservation\"}" }]
-    },
-    {
-      "type": "timeseries", "title": "Itinerary emails by outcome (per 5 min)",
-      "gridPos": { "x": 16, "y": 8, "w": 8, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "refId": "A", "legendFormat": "{{outcome}}",
-        "expr": "sum by (outcome) (increase(itinerary_emails_total{application=\"flightreservation\"}[5m]))" }]
+      "targets": [{ "refId": "A", "legendFormat": "{{type}}",
+        "expr": "sum by (type) (increase(outbox_events_total{application=\"flightreservation\"}[5m]))" }]
     },
     {
       "type": "timeseries", "title": "Server errors (5xx) per second",

@@ -31,6 +31,8 @@ import com.abhi.flightreservation.services.UserDetailsServiceImp;
  * <li>Home, registration, login and static files are public.</li>
  * <li>Searching and booking flights need a signed-in user.</li>
  * <li>The check-in REST API ({@code /reservations/**}) needs the {@code ADMIN} role and uses HTTP Basic.</li>
+ * <li>{@code /internal/**} (the itinerary PDF for notification-hub) needs the shared service token in
+ * {@code X-Service-Token}.</li>
  * <li>Health checks are public. Prometheus metrics are public only on the management port.</li>
  * </ul>
  */
@@ -43,8 +45,22 @@ public class SecurityConfiguration {
 	private static final RequestMatcher CHECK_IN_API = new OrRequestMatcher(
 			new AntPathRequestMatcher("/reservations"), new AntPathRequestMatcher("/reservations/**"));
 
+	/** Service-to-service endpoints (the itinerary PDF for notification-hub). */
+	private static final RequestMatcher INTERNAL_API = new AntPathRequestMatcher("/internal/**");
+
 	@Value("${management.server.port:-1}")
 	private int managementPort;
+
+	/** Shared with notification-hub. Unset means nobody can call /internal/**. */
+	@Value("${app.service-token:}")
+	private String serviceToken;
+
+	private boolean hasServiceToken(jakarta.servlet.http.HttpServletRequest request) {
+		String presented = request.getHeader("X-Service-Token");
+		return serviceToken != null && !serviceToken.isBlank() && presented != null
+				&& java.security.MessageDigest.isEqual(serviceToken.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+						presented.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+	}
 
 	@Bean
 	public BCryptPasswordEncoder bCryptPasswordEncoder() {
@@ -70,16 +86,19 @@ public class SecurityConfiguration {
 						&& request.getRequestURI().equals("/actuator/prometheus")).permitAll()
 				.requestMatchers("/actuator/prometheus").hasAuthority(CHECK_IN_ROLE)
 				.requestMatchers(CHECK_IN_API).hasAuthority(CHECK_IN_ROLE)
+				.requestMatchers(INTERNAL_API).access((authentication, context) ->
+						new org.springframework.security.authorization.AuthorizationDecision(hasServiceToken(context.getRequest())))
 				.anyRequest().authenticated())
 			.securityContext(context -> context.securityContextRepository(securityContextRepository()))
 			.httpBasic(Customizer.withDefaults())
 			.exceptionHandling(errors -> errors
 				.defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), CHECK_IN_API)
+				.defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), INTERNAL_API)
 				.defaultAuthenticationEntryPointFor(new LoginUrlAuthenticationEntryPoint("/showLogin"),
 						AnyRequestMatcher.INSTANCE))
 			// Browser forms carry a CSRF token (Thymeleaf adds it to th:action forms); the stateless
 			// check-in API authenticates every request with HTTP Basic instead of a session cookie.
-			.csrf(csrf -> csrf.ignoringRequestMatchers(CHECK_IN_API));
+			.csrf(csrf -> csrf.ignoringRequestMatchers(CHECK_IN_API, INTERNAL_API));
 
 		return http.build();
 	}

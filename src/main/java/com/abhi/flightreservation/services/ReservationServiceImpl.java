@@ -1,7 +1,5 @@
 package com.abhi.flightreservation.services;
 
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -16,11 +14,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.abhi.flightreservation.dto.ReservationRequest;
 import com.abhi.flightreservation.entities.Flight;
-import com.abhi.flightreservation.entities.ItineraryOutbox;
 import com.abhi.flightreservation.entities.Passenger;
 import com.abhi.flightreservation.entities.Reservation;
 import com.abhi.flightreservation.repos.FlightRepository;
-import com.abhi.flightreservation.repos.ItineraryOutboxRepository;
 import com.abhi.flightreservation.repos.PassengerRepository;
 import com.abhi.flightreservation.repos.ReservationRepository;
 
@@ -29,11 +25,11 @@ import com.abhi.flightreservation.repos.ReservationRepository;
  * <ol>
  * <li>A repeated booking token returns the reservation it already created.</li>
  * <li>One seat is taken with a conditional UPDATE; if none are left the booking is refused.</li>
- * <li>The passenger and reservation are saved, with an outbox row asking for the itinerary email.</li>
+ * <li>The passenger and reservation are saved, with a {@code reservation.confirmed} outbox event.</li>
  * </ol>
- * The email is sent later by {@link ItineraryOutboxWorker}. The outbox row commits or rolls back with
- * the booking, so every booking gets its email (retried until the mail server accepts it), a
- * rolled-back booking never sends one, and a slow mail server never delays a booking.
+ * The event commits or rolls back with the booking. Debezium publishes it to Kafka and
+ * notification-hub emails the itinerary, retrying on its side, so a slow or failing mail server never
+ * affects a booking and a rolled-back booking never sends an email.
  */
 @Service
 public class ReservationServiceImpl implements ReservationService {
@@ -50,7 +46,7 @@ public class ReservationServiceImpl implements ReservationService {
 	ReservationRepository reservationRepository;
 
 	@Autowired
-	ItineraryOutboxRepository itineraryOutbox;
+	ReservationEvents reservationEvents;
 
 	@Autowired
 	MeterRegistry meterRegistry;
@@ -97,7 +93,7 @@ public class ReservationServiceImpl implements ReservationService {
 		// this insert fail for one of them, which rolls back its seat as well.
 		Reservation savedReservation = reservationRepository.save(reservation);
 
-		itineraryOutbox.save(ItineraryOutbox.forReservation(savedReservation.getId(), LocalDateTime.now(ZoneOffset.UTC)));
+		reservationEvents.confirmed(savedReservation);
 		count("booked");
 		return savedReservation;
 	}
@@ -106,5 +102,20 @@ public class ReservationServiceImpl implements ReservationService {
 	@Transactional(readOnly = true)
 	public Optional<Reservation> findByBookingReference(String bookingReference) {
 		return reservationRepository.findByBookingReference(bookingReference);
+	}
+
+	@Override
+	@Transactional
+	public Reservation updateCheckIn(Long id, int numberOfBags, Boolean checkedIn) {
+		Reservation reservation = reservationRepository.findById(id)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Reservation not found"));
+		boolean firstCheckIn = Boolean.TRUE.equals(checkedIn) && !Boolean.TRUE.equals(reservation.getCheckedIn());
+		reservation.setNumberOfBags(numberOfBags);
+		reservation.setCheckedIn(checkedIn);
+		Reservation saved = reservationRepository.save(reservation);
+		if (firstCheckIn) {
+			reservationEvents.checkedIn(saved);
+		}
+		return saved;
 	}
 }

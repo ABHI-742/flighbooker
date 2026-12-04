@@ -1,5 +1,7 @@
-# Starts MySQL and the app. Put DB_PASSWORD in .env first (copy .env.example); MAIL_* are optional.
+# Starts MySQL and the app on their own. Put DB_PASSWORD in .env first (copy .env.example).
 # The app starts once MySQL reports healthy, and Flyway creates the schema.
+# Itinerary emails are sent by notification-hub, not this app. To run the whole pipeline (Debezium,
+# Kafka, the hub and a mail catcher), use the docker-compose.yml in the notification-hub repository.
 services:
   mysql:
     # 8.0: the newest MySQL line the bundled Flyway version is tested against.
@@ -22,10 +24,8 @@ services:
       DB_URL: jdbc:mysql://mysql:3306/reservation
       DB_USERNAME: root
       DB_PASSWORD: ${DB_PASSWORD}
-      MAIL_USERNAME: ${MAIL_USERNAME:-}
-      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
-    volumes:
-      - itineraries:/data/itineraries
+      # Lets notification-hub fetch itinerary PDFs. Empty disables the internal endpoint.
+      NOTIFY_SERVICE_TOKEN: ${NOTIFY_SERVICE_TOKEN:-}
     depends_on:
       mysql:
         condition: service_healthy
@@ -60,4 +60,3 @@ services:
 
 volumes:
   mysql-data:
-  itineraries:

@@ -25,10 +25,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.abhi.flightreservation.entities.Flight;
-import com.abhi.flightreservation.entities.ItineraryOutbox;
-import com.abhi.flightreservation.repos.ItineraryOutboxRepository;
-import com.abhi.flightreservation.services.ItineraryOutboxWorker;
-import com.abhi.flightreservation.util.EmailUtil;
+import com.abhi.flightreservation.entities.OutboxEvent;
+import com.abhi.flightreservation.repos.OutboxEventRepository;
+import com.abhi.flightreservation.services.OutboxCleanupTask;
 import com.abhi.flightreservation.entities.Role;
 import com.abhi.flightreservation.entities.User;
 import com.abhi.flightreservation.repos.FlightRepository;
@@ -55,9 +54,9 @@ class SecurityAndBookingTests {
 	@Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 	@Autowired com.abhi.flightreservation.services.ReservationService reservationService;
 	@Autowired org.flywaydb.core.Flyway flyway;
-	@Autowired ItineraryOutboxRepository outbox;
-	@Autowired ItineraryOutboxWorker outboxWorker;
-	@MockBean EmailUtil emailUtil;
+	@Autowired OutboxEventRepository outbox;
+	@Autowired OutboxCleanupTask outboxCleanup;
+	@Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
 
 	private Flight flight;
 
@@ -182,7 +181,7 @@ class SecurityAndBookingTests {
 	}
 
 	@Test
-	void signedInUserCanBookEvenWhenTheItineraryEmailFails() throws Exception {
+	void signedInUserCanBook() throws Exception {
 		MockHttpSession session = login("traveller@example.com");
 		mvc.perform(post("/completeReservation").session(session).with(csrf())
 				.param("flightId", flight.getId().toString())
@@ -288,66 +287,112 @@ class SecurityAndBookingTests {
 
 	@Test
 	void schemaIsBuiltByTheFlywayMigrations() {
-		assertThat(flyway.info().applied()).hasSize(2);
+		assertThat(flyway.info().applied()).hasSize(3);
 	}
 
+	// ---- Transactional outbox for notification-hub ----
+
 	@Test
-	void eachBookingQueuesExactlyOneItineraryEmail() throws Exception {
+	void eachBookingWritesExactlyOneConfirmationEvent() throws Exception {
 		MockHttpSession session = login("traveller@example.com");
-		book(session, "queued-token");
+		mvc.perform(post("/completeReservation").session(session).with(csrf()).header("X-Request-Id", "book-req-1")
+				.param("flightId", flight.getId().toString())
+				.param("bookingToken", "queued-token")
+				.param("passengerFirstName", "Ada")
+				.param("passengerLastName", "Lovelace")
+				.param("passengerEmail", "ada@example.com"));
 		book(session, "queued-token");
 		jdbc.update("update flight set total_seats = seats_booked where id = ?", flight.getId());
 		book(session, "refused-token");
 
-		assertThat(outbox.findAll()).singleElement().satisfies(row -> {
-			assertThat(row.getStatus()).isEqualTo(ItineraryOutbox.PENDING);
-			assertThat(row.getReservationId()).isEqualTo(reservations.findAll().get(0).getId());
+		// One event: the repeated submit returns the first booking and the refused one rolls back.
+		Long reservationId = reservations.findAll().get(0).getId();
+		assertThat(outbox.findAll()).singleElement().satisfies(event -> {
+			assertThat(event.getEventType()).isEqualTo("reservation.confirmed");
+			assertThat(event.getAggregateType()).isEqualTo("reservation");
+			assertThat(event.getMessageKey()).isEqualTo(reservationId.toString());
+			assertThat(event.getRequestId()).isEqualTo("book-req-1");
+			com.fasterxml.jackson.databind.JsonNode payload = mapper.readTree(event.getPayload());
+			assertThat(payload.get("eventId").asText()).isEqualTo(event.getId());
+			assertThat(payload.at("/data/passengerEmail").asText()).isEqualTo("ada@example.com");
+			assertThat(payload.at("/data/departureDate").asText()).isEqualTo("2026-02-05");
+			assertThat(payload.at("/data/bookingReference").asText()).isEqualTo("queued-token");
 		});
-		// Booking only queues the email; nothing is sent on the request thread.
-		org.mockito.Mockito.verifyNoInteractions(emailUtil);
 	}
 
 	@Test
-	void outboxWorkerSendsTheItineraryAndMarksItSent() throws Exception {
-		book(login("traveller@example.com"), "send-token");
+	void theFirstCheckInWritesACheckedInEvent() throws Exception {
+		book(login("traveller@example.com"), "checkin-token");
+		Long id = reservations.findAll().get(0).getId();
+		String body = "{\"id\":" + id + ",\"checkedIn\":true,\"numberOfBags\":2}";
 
-		assertThat(outboxWorker.dispatchDue()).isEqualTo(1);
-
-		org.mockito.Mockito.verify(emailUtil).sendItinerary(org.mockito.ArgumentMatchers.eq("ada@example.com"),
-				org.mockito.ArgumentMatchers.endsWith(".pdf"));
-		ItineraryOutbox row = outbox.findAll().get(0);
-		assertThat(row.getStatus()).isEqualTo(ItineraryOutbox.SENT);
-		assertThat(row.getSentAt()).isNotNull();
-		assertThat(outboxWorker.dispatchDue()).isZero();
-	}
-
-	@Test
-	void failedEmailsAreRetriedWithBackoffThenGivenUp() throws Exception {
-		org.mockito.Mockito.doThrow(new org.springframework.mail.MailSendException("SMTP down"))
-			.when(emailUtil).sendItinerary(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
-		book(login("traveller@example.com"), "retry-token");
-
-		assertThat(outboxWorker.dispatchDue()).isZero();
-		ItineraryOutbox row = outbox.findAll().get(0);
-		assertThat(row.getStatus()).isEqualTo(ItineraryOutbox.PENDING);
-		assertThat(row.getAttempts()).isEqualTo(1);
-		assertThat(row.getLastError()).contains("SMTP down");
-		assertThat(row.getNextAttemptAt()).isAfter(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusSeconds(20));
-
-		// Not due yet, so the next poll leaves it alone.
-		outboxWorker.dispatchDue();
-		assertThat(outbox.findAll().get(0).getAttempts()).isEqualTo(1);
-
-		// Make it due twice more; the test configuration allows three attempts.
 		for (int i = 0; i < 2; i++) {
-			jdbc.update("update itinerary_outbox set next_attempt_at = ?", java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(1));
-			outboxWorker.dispatchDue();
+			mvc.perform(post("/reservations").with(httpBasic("agent@example.com", PASSWORD))
+					.contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isOk());
 		}
-		row = outbox.findAll().get(0);
-		assertThat(row.getStatus()).isEqualTo(ItineraryOutbox.FAILED);
-		assertThat(row.getAttempts()).isEqualTo(3);
-		org.mockito.Mockito.verify(emailUtil, org.mockito.Mockito.times(3))
-			.sendItinerary(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+
+		assertThat(outbox.findByEventType("reservation.checked_in")).singleElement()
+			.satisfies(event -> assertThat(mapper.readTree(event.getPayload()).at("/data/numberOfBags").asInt()).isEqualTo(2));
+		assertThat(reservations.findById(id).orElseThrow().getCheckedIn()).isTrue();
+	}
+
+	@Test
+	void outboxPayloadsMatchTheNotificationHubContract() throws Exception {
+		book(login("traveller@example.com"), "contract-token");
+		Long id = reservations.findAll().get(0).getId();
+		mvc.perform(post("/reservations").with(httpBasic("agent@example.com", PASSWORD))
+				.contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+				.content("{\"id\":" + id + ",\"checkedIn\":true,\"numberOfBags\":1}"))
+			.andExpect(status().isOk());
+
+		com.networknt.schema.JsonSchemaFactory factory = com.networknt.schema.JsonSchemaFactory
+			.getInstance(com.networknt.schema.SpecVersion.VersionFlag.V202012);
+		com.networknt.schema.SchemaValidatorsConfig config = com.networknt.schema.SchemaValidatorsConfig.builder()
+			.formatAssertionsEnabled(true).build();
+		com.networknt.schema.JsonSchema envelope = factory.getSchema(
+				getClass().getResourceAsStream("/contracts/envelope.schema.json"), config);
+		java.util.List<OutboxEvent> events = outbox.findAll();
+		assertThat(events).extracting(OutboxEvent::getEventType)
+			.containsExactlyInAnyOrder("reservation.confirmed", "reservation.checked_in");
+		for (OutboxEvent event : events) {
+			com.fasterxml.jackson.databind.JsonNode payload = mapper.readTree(event.getPayload());
+			assertThat(envelope.validate(payload)).as(event.getEventType() + " envelope").isEmpty();
+			com.networknt.schema.JsonSchema data = factory.getSchema(
+					getClass().getResourceAsStream("/contracts/" + event.getEventType() + ".v1.json"), config);
+			assertThat(data.validate(payload.get("data"))).as(event.getEventType() + " data").isEmpty();
+		}
+	}
+
+	@Test
+	void oldOutboxRowsAreCleanedUp() throws Exception {
+		MockHttpSession session = login("traveller@example.com");
+		book(session, "old-token");
+		book(session, "new-token");
+		jdbc.update("update outbox_event set created_at = ? where id = ?",
+				Timestamp.valueOf(java.time.LocalDateTime.now().minusDays(8)), outbox.findAll().get(0).getId());
+		outboxCleanup.deleteOldEvents();
+		assertThat(outbox.count()).isEqualTo(1);
+	}
+
+	@Test
+	void theItineraryPdfIsOnlyForCallersWithTheServiceToken() throws Exception {
+		book(login("traveller@example.com"), "pdf-token");
+		Long id = reservations.findAll().get(0).getId();
+		String url = "/internal/reservations/" + id + "/itinerary.pdf";
+
+		mvc.perform(get(url)).andExpect(status().isUnauthorized());
+		mvc.perform(get(url).header("X-Service-Token", "wrong")).andExpect(status().isUnauthorized());
+		// Signing in as a user, even an admin, is not enough.
+		mvc.perform(get(url).with(httpBasic("agent@example.com", PASSWORD))).andExpect(status().isForbidden());
+		mvc.perform(get("/internal/reservations/999/itinerary.pdf").header("X-Service-Token", "test-service-token"))
+			.andExpect(status().isNotFound());
+		byte[] pdf = mvc.perform(get(url).header("X-Service-Token", "test-service-token"))
+			.andExpect(status().isOk())
+			.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+				.contentType(org.springframework.http.MediaType.APPLICATION_PDF))
+			.andReturn().getResponse().getContentAsByteArray();
+		assertThat(new String(pdf, 0, 5, java.nio.charset.StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
 	}
 
 	@Test
@@ -373,7 +418,7 @@ class SecurityAndBookingTests {
 				.string(org.hamcrest.Matchers.allOf(
 						org.hamcrest.Matchers.containsString("flight_bookings_total{application=\"flightreservation\",outcome=\"booked\"}"),
 						org.hamcrest.Matchers.containsString("flight_bookings_total{application=\"flightreservation\",outcome=\"repeat\"}"),
-						org.hamcrest.Matchers.containsString("itinerary_outbox_pending"),
+						org.hamcrest.Matchers.containsString("outbox_events_total{application=\"flightreservation\",type=\"reservation.confirmed\"}"),
 						org.hamcrest.Matchers.containsString("http_server_requests_seconds_bucket"))));
 	}
 }

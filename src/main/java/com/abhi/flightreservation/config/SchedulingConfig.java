@@ -12,8 +12,8 @@ import net.javacrumbs.shedlock.provider.jdbctemplate.JdbcTemplateLockProvider;
 import net.javacrumbs.shedlock.spring.annotation.EnableSchedulerLock;
 
 /**
- * Runs the outbox worker on a schedule. Locks live in the {@code shedlock} table (Flyway V2) and use
- * the database clock, so with several instances only one polls the outbox at a time.
+ * Runs the outbox cleanup job on a schedule. Locks live in the {@code shedlock} table (Flyway V2) and
+ * use the database clock, so with several instances only one runs it at a time.
  */
 @Configuration
 @EnableScheduling

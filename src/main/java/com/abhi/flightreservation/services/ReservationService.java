@@ -15,4 +15,10 @@ public interface ReservationService {
 	Reservation bookFlight(ReservationRequest request);
 
 	Optional<Reservation> findByBookingReference(String bookingReference);
+
+	/**
+	 * Updates bags and check-in status. The first time a reservation is checked in, a
+	 * {@code reservation.checked_in} event is written in the same transaction.
+	 */
+	Reservation updateCheckIn(Long id, int numberOfBags, Boolean checkedIn);
 }

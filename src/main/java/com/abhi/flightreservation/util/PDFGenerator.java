@@ -1,7 +1,6 @@
 package com.abhi.flightreservation.util;
 
-import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,25 +21,20 @@ public class PDFGenerator {
 	private static final Logger LOGGER = LoggerFactory.getLogger(PDFGenerator.class);
 	
 	
-	public void generateItinerary(Reservation reservation, String filePath) {
-		LOGGER.info("generateItinerary()");
+	/** The itinerary as PDF bytes, built in memory (nothing is written to disk). */
+	public byte[] itinerary(Reservation reservation) {
+		LOGGER.debug("Generating the itinerary for reservation {}", reservation.getId());
 		Document document = new Document();
-
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
 		try {
-			java.nio.file.Files.createDirectories(java.nio.file.Paths.get(filePath).toAbsolutePath().getParent());
-			PdfWriter.getInstance(document, new FileOutputStream(filePath));
-
+			PdfWriter.getInstance(document, out);
 			document.open();
-
 			document.add(generateTable(reservation));
-
 			document.close();
-
-		} catch (java.io.IOException | DocumentException e) {
-			// Thrown, not logged and ignored, so the outbox worker retries instead of emailing a missing file.
-			throw new IllegalStateException("Could not generate the itinerary " + filePath, e);
+		} catch (DocumentException e) {
+			throw new IllegalStateException("Could not generate the itinerary for reservation " + reservation.getId(), e);
 		}
-
+		return out.toByteArray();
 	}
 
 	private PdfPTable generateTable(Reservation reservation) {
